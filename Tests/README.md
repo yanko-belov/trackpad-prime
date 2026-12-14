@@ -46,7 +46,7 @@ npm test
 
 By default, the browsers load local files under the GitHub Pages URL using intercepted requests. No web server or network connection is needed after setup.
 
-Run `LIVE=1 npm test` from the same directory after GitHub Pages deploys. This checks the published files against your checkout, downloads the latest ZIP into memory, compares its SHA-256 digest with the published checksum, then runs the browser tests against the live site. It never extracts or installs the app.
+Run `LIVE=1 npm test` from the same directory after GitHub Pages deploys. This checks the published files against the current Git commit, downloads the latest ZIP into memory, compares its SHA-256 digest with the published checksum, then runs the browser tests against the live site. It never extracts or installs the app.
 
 Chromium, Firefox and WebKit exercise the gesture demo, interruption recovery, keyboard navigation, touch emulation, the screenshot viewer, themes, no-script access and responsive layouts. The suite also runs axe accessibility checks. It fails on page errors, unexpected external requests and missing resources. A failing test saves a trace in `dist/website-tests/`. Open it with `npx playwright show-trace <trace.zip>`.
 

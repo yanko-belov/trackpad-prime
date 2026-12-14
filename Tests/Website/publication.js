@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const docs = fileURLToPath(new URL('../../docs/', import.meta.url));
@@ -17,13 +15,17 @@ async function fetchBytes(url) {
 
 // Only run once before LIVE=1 browser tests. Don't open or extract the download.
 export default async function checkPublication() {
-  const files = execFileSync('git', ['ls-files', '-z', '--', '.'], { cwd: docs, encoding: 'utf8' })
+  // Pages serves the committed bytes. The working tree may use different line endings.
+  const git = (...args) => execFileSync('git', args, { cwd: docs, maxBuffer: 16 * 1024 * 1024 });
+  const revision = git('rev-parse', 'HEAD').toString().trim();
+  const files = git('ls-tree', '-rz', '--name-only', revision, '--', '.').toString()
     .split('\0').filter(name => name && name !== '.nojekyll');
   assert(files.includes('index.html'), 'No tracked site found in docs/');
   await Promise.all(files.map(async name => {
     const url = new URL(name === 'index.html' ? '' : name, baseURL);
-    const [remote, local] = await Promise.all([fetchBytes(url), readFile(join(docs, name))]);
-    assert(remote.equals(local), `Published ${url} differs from docs/${name}`);
+    const remote = await fetchBytes(url);
+    const committed = git('show', `${revision}:./${name}`);
+    assert(remote.equals(committed), `Published ${url} differs from docs/${name} at ${revision}`);
   }));
   const [zip, checksum] = await Promise.all([fetchBytes(download), fetchBytes(download + '.sha256')]);
   const digest = createHash('sha256').update(zip).digest('hex');
