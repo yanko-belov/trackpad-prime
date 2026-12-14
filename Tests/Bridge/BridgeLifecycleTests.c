@@ -188,6 +188,40 @@ static void testPartialFailureAndDisconnectHealth(void) {
     TLMTMonitorDestroy(monitor);
     ++tests;
 }
+static void testRepeatedReconnectWithReplacementDevice(void) {
+    resetFakes();
+    TLMTMonitor *monitor = startFake();
+    MTContact contact = touch(1, 0.02, 0.5);
+    FakeDevice *current = &first;
+    for (int cycle = 0; cycle < 128; ++cycle) {
+        /* A trackpad can disappear, then return under a new device handle. */
+        MTCallback lateFrame = current->callback;
+        current->running = false;
+        assert(!TLMTMonitorCheckHealth(monitor));
+        assert(!current->callback && current->starts == current->stops);
+        listedCount = 0;
+        assert(!TLMTMonitorStart(monitor, recordFrame, &received));
+
+        FakeDevice *replacement = current == &first ? &second : &first;
+        listed[0] = replacement;
+        listedCount = 1;
+        assert(TLMTMonitorStart(monitor, recordFrame, &received));
+        assert(TLMTMonitorCheckHealth(monitor));
+        assert(TLMTMonitorDeviceCount(monitor) == 1);
+        lateFrame(current, &contact, 1, cycle, cycle);
+        TLMTDiagnostics diagnostics;
+        TLMTMonitorCopyDiagnostics(monitor, &diagnostics);
+        assert(!diagnostics.hasReceivedFrame && received == cycle);
+        replacement->callback(replacement, &contact, 1, cycle, cycle);
+        assert(received == cycle + 1 && receivedCount == 1 && !receivedInvalid);
+        current = replacement;
+    }
+    TLMTMonitorDestroy(monitor);
+    assert(first.registrations == first.unregistrations && first.starts == first.stops);
+    assert(second.registrations == second.unregistrations && second.starts == second.stops);
+    assert(!first.callback && !second.callback && activeMonitor == NULL);
+    ++tests;
+}
 static void testReadOnlyProbeAndUnverifiedRunningState(void) {
     resetFakes();
     listedCount = 3;
@@ -262,6 +296,7 @@ int main(void) {
     testMalformedFramesCancelInsteadOfLift();
     testFailuresAndSingleMonitorOwnership();
     testPartialFailureAndDisconnectHealth();
+    testRepeatedReconnectWithReplacementDevice();
     testReadOnlyProbeAndUnverifiedRunningState();
     testStopWaitsForClientCallback();
     printf("Passed %d C bridge lifecycle tests (fake hardware; no system actions).\n", tests);

@@ -3,3 +3,5 @@ dist/
 .DS_Store
 .swiftpm/
 .omc/
+Tests/Website/node_modules/
+__pycache__/

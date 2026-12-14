@@ -98,21 +98,22 @@ You need Xcode or the Command Line Tools (`xcode-select --install`).
 ```sh
 ./scripts/setup-signing.sh   # once: creates a self-signed release certificate
 ./scripts/build-app.sh       # dist/Trackpad Prime.app and dist/Trackpad-Prime.zip
-./scripts/verify-app.sh      # build, run every test suite, render previews
+./scripts/verify-app.sh      # build, test the app and ZIP, render previews
 ./scripts/release.sh         # verify, then publish a GitHub release
 ```
 
 Without `setup-signing.sh`, builds are signed ad hoc. They run, but macOS asks for Accessibility again after every rebuild, and the app can’t install updates itself. Keep a backup of `~/Library/Keychains/trackpad-prime-signing.keychain-db`: releases signed with any other certificate won’t install over existing copies.
 
-`verify-app.sh` covers:
-- 104 core test methods;
-- 11 app-presence scenarios;
-- 6 fake-hardware bridge tests and 74 runtime assertions;
-- 17 synthetic mouse-input scenarios;
-- bundle, signature, and diagnostic checks;
-- 17 offscreen previews.
+`verify-app.sh` runs the following checks
 
-The tests never move the real pointer and never change sound, brightness, or permissions. Physical gesture checks are listed in [Tests/README.md](Tests/README.md).
+- 104 core test methods
+- 11 app-presence scenarios
+- 7 fake-hardware bridge tests and 74 runtime assertions
+- 17 synthetic mouse-input scenarios
+- 10 package tests, plus checks of the app bundle, ZIP, signature and diagnostics
+- 17 offscreen previews
+
+The tests never move the real pointer or change sound, brightness, or permissions. See the [physical gesture checklist](Tests/README.md#interactive-acceptance) and the separate [website browser tests](Tests/README.md#website-tests).
 
 ## Limits
 

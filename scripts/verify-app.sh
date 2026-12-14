@@ -5,7 +5,7 @@ set -Eeuo pipefail
 
 usage() {
     printf 'Usage: scripts/verify-app.sh [--skip-build]\n'
-    printf 'Builds once, runs local tests, checks the bundle and diagnostics, and renders preview PNGs.\n'
+    printf 'Builds once, runs local tests, checks the app, ZIP and diagnostics, and renders preview PNGs.\n'
 }
 
 skip_build=false
@@ -20,9 +20,16 @@ done
 task_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 validation_dir="$task_root/dist/validation"
 app_dir="$task_root/dist/Trackpad Prime.app"
+archive="$task_root/dist/Trackpad-Prime.zip"
 app_binary="$app_dir/Contents/MacOS/TrackpadPrime"
 current_check="verification prerequisites"
-trap 'verify_exit_status=$?; if [[ "$verify_exit_status" -ne 0 ]]; then printf "\nFAIL: %s (exit %s). Logs: %s\n" "$current_check" "$verify_exit_status" "$validation_dir" >&2; fi' EXIT
+report_failure() {
+    local result=$?
+    if [[ "$result" -ne 0 ]]; then
+        printf '\nFAIL: %s (exit %s). Logs: %s\n' "$current_check" "$result" "$validation_dir" >&2
+    fi
+}
+trap report_failure EXIT
 
 [[ "$(uname -s)" == "Darwin" ]] || { printf 'This verification requires macOS.\n' >&2; exit 1; }
 for executable in bash swift swiftc clang xcrun codesign plutil python3 sips; do
@@ -58,48 +65,20 @@ if [[ -f "$task_root/scripts/test-system-controls.sh" ]]; then
     run_check "additional system-control tests" system-control-tests bash "$task_root/scripts/test-system-controls.sh"
 fi
 
+run_check "package verifier tests" package-tests python3 -B "$task_root/Tests/Packaging/test_package.py" -v
+
 current_check="packaged executable presence"
 [[ -x "$app_binary" ]] || { printf 'App executable missing: %s\n' "$app_binary" >&2; exit 1; }
 run_check "bundle property list" plist plutil -lint "$app_dir/Contents/Info.plist"
-current_check="bundle identity and selected app icon"
-printf '\nChecking: %s\n' "$current_check"
-python3 - "$app_dir" <<'PY' | tee "$validation_dir/bundle-check.log"
-import plistlib
-import sys
-from pathlib import Path
-
-app = Path(sys.argv[1])
-with (app / 'Contents/Info.plist').open('rb') as handle:
-    bundle = plistlib.load(handle)
-
-def require(condition, message):
-    if not condition:
-        raise SystemExit('Bundle validation failed: ' + message)
-
-expected = {
-    'CFBundleIdentifier': 'local.trackline.app',
-    'CFBundleName': 'Trackpad Prime',
-    'CFBundleDisplayName': 'Trackpad Prime',
-    'CFBundleExecutable': 'TrackpadPrime',
-    'CFBundleShortVersionString': '1.4.0',
-    'CFBundleVersion': '6',
-    'CFBundleIconFile': 'AppIcon',
-}
-for key, value in expected.items():
-    require(bundle.get(key) == value, key + ' must be ' + value)
-
-resources = app / 'Contents/Resources'
-icon = resources / (bundle['CFBundleIconFile'] + '.icns')
-require(icon.is_file() and icon.stat().st_size > 8, 'selected app icon must be present and nonempty')
-icon_data = icon.read_bytes()
-require(icon_data[:4] == b'icns' and int.from_bytes(icon_data[4:8], 'big') == len(icon_data),
-        'selected app icon must have a valid ICNS header')
-artwork = resources / 'AppIconArtwork.png'
-require(artwork.is_file() and artwork.stat().st_size > 33,
-        'AppIconArtwork.png must be present and nonempty')
-require(artwork.read_bytes()[:8] == b'\x89PNG\r\n\x1a\n', 'AppIconArtwork.png must be a PNG')
-print('PASS: stable bundle identity, version 1.4.0 (build 6), and selected app icon resources')
-PY
+package_args=("$app_dir" "$task_root/Resources/Info.plist")
+if [[ "$skip_build" == true && ! -e "$archive" ]]; then
+    archive_summary="SKIP: no ZIP present for the existing bundle."
+else
+    package_args+=(--archive "$archive")
+    archive_summary="PASS: ZIP contents and executable bits match the bundle."
+fi
+run_check "bundle metadata, icon resources and packaging" bundle-check \
+    python3 "$task_root/scripts/verify_package.py" "${package_args[@]}"
 sips --getProperty pixelWidth --getProperty pixelHeight "$app_dir/Contents/Resources/AppIconArtwork.png" >>"$validation_dir/bundle-check.log" 2>&1
 run_check "local bundle signature" signature codesign --verify --strict --verbose=2 "$app_dir"
 
@@ -230,6 +209,7 @@ current_check="verification summary"
     printf 'Bundle: %s\n' "$app_dir"
     printf 'Artifacts and logs: %s\n' "$validation_dir"
     if [[ "$skip_build" == true ]]; then printf 'Build skipped: the existing bundle was verified.\n'; fi
+    printf '%s\n' "$archive_summary"
     printf 'Checked deterministic tests, synthetic mouse routing, isolated app-presence lifecycle, bundle identity/icon resources, plist, local signature, JSON diagnostic contract, and 17 native offscreen previews.\n'
     printf 'No visible application launch, real trackpad monitoring, control actions, or permission changes were requested.\n'
     printf 'Offscreen previews do not verify Liquid Glass backdrop/refraction, interaction, accessibility navigation, or physical hardware behavior.\n'

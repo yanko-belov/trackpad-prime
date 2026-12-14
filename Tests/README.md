@@ -6,7 +6,7 @@ Run the automated verification from the repository root on macOS with Apple's Co
 ./scripts/verify-app.sh
 ```
 
-The script builds one release app, runs the test suites, validates the bundle identity, app icon resources, property list, and local signature, checks the JSON diagnostic contract, and renders 17 native preview images using the solid material fallback. It stops at the first failure and names the failed check. Logs and images are written to `dist/validation`; `summary.txt` is created only after the current run succeeds.
+The script builds one release app, runs the native and packaging tests, checks the app and distribution ZIP, validates the JSON diagnostic contract, and renders 17 native previews using the solid material fallback. It stops at the first failure and names the failed check. Logs and images go to `dist/validation`. A successful run creates `summary.txt`.
 
 To inspect an already-built bundle without rebuilding:
 
@@ -14,7 +14,7 @@ To inspect an already-built bundle without rebuilding:
 ./scripts/verify-app.sh --skip-build
 ```
 
-This verifies the existing `dist/Trackpad Prime.app`, which may differ from source edits made since its build. Signature verification checks local bundle integrity; it does not establish Developer ID signing or notarization.
+This verifies the existing `dist/Trackpad Prime.app`. Its property list must match `Resources/Info.plist`, though the binary may predate other source edits. If `dist/Trackpad-Prime.zip` exists it must match the app. A missing ZIP is reported as skipped only with `--skip-build`. Signature verification checks local bundle integrity. Developer ID signing and notarization are separate.
 
 ## Automated coverage
 
@@ -22,15 +22,33 @@ This verifies the existing `dist/Trackpad Prime.app`, which may differ from sour
 | --- | --- | --- |
 | `scripts/test-core.sh` | 104 test methods for gesture recognition, settings validation, gesture coordination with deterministic frames, update-release parsing and version comparison; old-setting migration, independent malformed visibility fallback, and all four visibility combinations | Does not send system actions, open a trackpad, or verify live Dock/menu-bar changes |
 | `scripts/test-app-presence.sh` | 11 scenarios and 219 assertions against the production coordinator: all visibility transitions, popover-to-window transfer before menu removal or Dock changes, unchanged-state behavior, failed Dock changes/retries, duplicate menu prevention, and host lifetime | Uses a Foundation-only fake host; does not verify AppKit activation, native menu/Dock state, focus, or login launch |
-| `scripts/test-bridge.sh` | Fake-framework C input/lifecycle tests under AddressSanitizer and UndefinedBehaviorSanitizer; 74 Swift frame-delivery, system-control, and injected pointer-lifecycle assertions | Does not verify Apple's live private touch ABI or hardware response |
+| `scripts/test-bridge.sh` | 7 fake-framework C tests under AddressSanitizer and UndefinedBehaviorSanitizer, including 128 simulated reconnects with late input from the old device. 74 Swift assertions cover frame delivery, system controls and pointer holds | Physical sleep, wake and device response require hardware checks |
 | `scripts/test-input-capture.sh` | 17 scenarios and 194 assertions for production button/scroll routing with synthetic events: paired suppression after cancellation, stale forwarded clicks, modifier flags, existing drags, secondary clicks, and ordinary input | Never installs an event tap or posts events; cannot verify OS delivery ordering or physical click timing |
 | `--diagnose --json` | Schema version, app/bundle version agreement, capability metadata, trackpad diagnostic shape, and declared privacy flags | Hardware availability and Accessibility permission are informational; this is not a network audit |
-| Bundle checks | Stable name, display name, executable, and identifier; version 1.4.0/build 6; nonempty selected `AppIcon.icns` and bundled `AppIconArtwork.png`; valid `Info.plist` and intact local code signature | Does not verify Finder/Dock icon cache updates; a self-signed or ad-hoc signature is not notarization |
+| Bundle checks | Stable identity, numeric version and build from `Resources/Info.plist`, selected icon resources, valid property list and local signature | Finder and Dock icon caches need a visual check |
+| `scripts/verify_package.py` | Compares every packaged app file and executable bit against the ZIP without extracting it. Run the 10 verifier tests alone with `python3 -B Tests/Packaging/test_package.py` | Ignores directory headers and the `__MACOSX` metadata added by `ditto` |
 | Native previews | Successful solid-material rendering, system image decoding, PNG integrity, and exact 420 × 730 or 840 × 1460 dimensions | No Liquid Glass styling/refraction validation, pixel reference comparison, text-content assertions, scrolling, or focus checks |
 
 `scripts/test-core.sh` runs the core XCTest methods through a small assertion shim when the machine has only Command Line Tools. The SwiftPM XCTest target can also be run with `swift test --build-system native` when the required XCTest environment is available. `scripts/test-app-presence.sh` compiles the production coordinator and its fake host in a temporary directory, with no AppKit dependency or shared build artifacts. If a separate `scripts/test-system-controls.sh` exists, verification runs it as well; the standard bridge script already includes the system-control safety checks.
 
 Verification uses local tools and Python's standard library. It does not open a visible application window, request permissions, start real trackpad monitoring, post control events, modify sound/display settings, register login items, capture the desktop, or make network requests. Diagnostic and system-control checks may read current permission and hardware-capability information. The offscreen preview modes never save preferences; sample scenarios are labeled as previews in the UI.
+
+## Website tests
+
+The static site in `docs/` has a separate Playwright suite. Node.js 22.12 or later and npm are only needed for these tests. From the repository root, install the locked dependencies and browser engines once, then run the suite.
+
+```sh
+cd Tests/Website
+npm ci
+npm run browsers
+npm test
+```
+
+By default, the browsers load local files under the GitHub Pages URL using intercepted requests. No web server or network connection is needed after setup.
+
+Run `LIVE=1 npm test` from the same directory after GitHub Pages deploys. This checks the published files against your checkout, downloads the latest ZIP into memory, compares its SHA-256 digest with the published checksum, then runs the browser tests against the live site. It never extracts or installs the app.
+
+Chromium, Firefox and WebKit exercise the gesture demo, interruption recovery, keyboard navigation, touch emulation, the screenshot viewer, themes, no-script access and responsive layouts. The suite also runs axe accessibility checks. It fails on page errors, unexpected external requests and missing resources. A failing test saves a trace in `dist/website-tests/`. Open it with `npx playwright show-trace <trace.zip>`.
 
 ## Preview matrix
 

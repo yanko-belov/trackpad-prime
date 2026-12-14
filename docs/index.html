@@ -8,11 +8,6 @@
   <link rel="canonical" href="https://yanko-belov.github.io/trackpad-prime/">
   <link rel="icon" href="images/icon.png">
   <link rel="apple-touch-icon" href="images/icon.png">
-  <noscript><style>
-    @media (max-width: 767px) {
-      .masthead nav { display: none; }
-    }
-  </style></noscript>
   <meta name="theme-color" content="#07080a">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://yanko-belov.github.io/trackpad-prime/">
@@ -79,13 +74,13 @@
       </div>
     </section>
 
-    <section id="gestures" aria-label="Interactive trackpad demo">
+    <section id="gestures" aria-label="Trackpad gestures">
       <div class="stage">
         <picture class="wave">
           <source media="(max-width: 767px)" srcset="assets/wave-mobile.webp" width="900" height="594">
           <img src="assets/wave.webp" alt="" width="2061" height="763" fetchpriority="high">
         </picture>
-        <div class="pad" data-active="volume">
+        <div class="pad" data-active="volume" aria-hidden="true">
           <div class="surface">
             <div class="hud" aria-hidden="true">
               <svg class="icon symbol" aria-hidden="true"><use href="assets/icons.svg#speaker-high-fill"></use></svg>
@@ -122,9 +117,7 @@
       </div>
       <p class="hint" hidden><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#hand-pointing"></use></svg> <span>Drag the right edge up or down to change the volume.</span></p>
       <span class="sr-only" role="status" id="feedback"></span>
-      <noscript>
-        <p>Slide the right edge for volume, the left for brightness, and the top for keyboard light. Swipe the bottom edge to skip tracks or click either bottom corner to mute.</p>
-      </noscript>
+      <p class="gesture-guide">Slide the right edge for volume, the left for brightness, and the top for keyboard light. Swipe the bottom edge to skip tracks or click either bottom corner to mute.</p>
     </section>
 
     <section class="section tour" id="features" aria-labelledby="features-title">

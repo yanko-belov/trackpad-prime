@@ -26,6 +26,13 @@ menu.addEventListener('click', () => setMenu(menu.getAttribute('aria-expanded') 
 document.addEventListener('click', event => {
   if (!menu.contains(event.target)) setMenu(false);
 });
+document.addEventListener('focusin', event => {
+  if (!menu.contains(event.target) && !nav.contains(event.target)) setMenu(false);
+});
+// The breakpoint depends on the space available at the reader's font size.
+new ResizeObserver(() => {
+  if (!menu.getClientRects().length) setMenu(false);
+}).observe(menu);
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape' && menu.getAttribute('aria-expanded') === 'true') {
     setMenu(false);
@@ -237,21 +244,32 @@ function move(event) {
 }
 
 function finish(event) {
-  if (event.pointerId !== drag?.id) return;
-  const { name, origin } = drag;
+  if (!drag || (event && event.pointerId !== drag.id)) return;
+  const { name, origin, id } = drag;
+  const edge = edges.get(name);
   if (name === 'music') {
-    const delta = point(event) - origin;
-    if (event.type === 'pointerup') {
+    if (event?.type === 'pointerup') {
+      const delta = point(event) - origin;
       // A click on either half also works for people who can't drag.
       skip(Math.abs(delta) > 5 ? Math.sign(delta) : origin < 50 ? -1 : 1);
     } else {
-      showIcon('music-notes', 'Track ' + edges.get(name).getAttribute('aria-valuenow'));
+      showIcon('music-notes', 'Track ' + edge.getAttribute('aria-valuenow'));
     }
   } else {
-    feedback.textContent = edges.get(name).getAttribute('aria-valuetext');
+    if (event?.type === 'pointerup') adjust(name, point(event));
+    feedback.textContent = edge.getAttribute('aria-valuetext');
   }
   drag = null;
+  if (edge.hasPointerCapture(id)) edge.releasePointerCapture(id);
 }
+
+// Changing windows or entering the back/forward cache can swallow pointerup.
+window.addEventListener('blur', () => finish());
+window.addEventListener('pagehide', () => finish());
+document.addEventListener('visibilitychange', () => { if (document.hidden) finish(); });
+pad.addEventListener('pointerdown', event => {
+  if (event.pointerType === 'touch' && !event.isPrimary) finish();
+});
 
 function keyAdjust(event, name) {
   if (drag || name === 'corners') return;
@@ -293,6 +311,8 @@ for (const corner of corners) {
   corner.addEventListener('click', () => { if (!drag) toggleMute(); });
 }
 
+pad.removeAttribute('aria-hidden');
+document.querySelector('.gesture-guide').hidden = true;
 document.querySelector('.switcher').hidden = false;
 document.querySelector('.hint').hidden = false;
 preview('volume');
