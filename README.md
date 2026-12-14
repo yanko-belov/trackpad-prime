@@ -12,6 +12,8 @@
 <p align="center">
   <a href="https://github.com/yanko-belov/trackpad-prime/releases/latest/download/Trackpad-Prime.zip"><b>Download for macOS</b></a>
   &nbsp;&nbsp;
+  <a href="https://yanko-belov.github.io/trackpad-prime/">Website &amp; interactive demo</a>
+  &nbsp;&nbsp;
   <a href="https://github.com/yanko-belov/trackpad-prime/releases/latest">Release notes</a>
 </p>
 
