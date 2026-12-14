@@ -77,6 +77,44 @@ test('every tour panel loads, dialog navigation wraps and Escape restores focus'
   await expect(expand).toBeFocused();
 });
 
+test('README and tour images keep Retina detail and tint only the selected tab', async ({ page }) => {
+  await page.goto('./');
+  const screenshots = await page.evaluate(async () => {
+    const sources = ['images/controls-light.png', 'images/gestures-dark.png',
+      ...Array.from(document.querySelectorAll('.screen'), image => image.src)];
+    return Promise.all(sources.map(async src => {
+      const image = new Image();
+      image.src = src;
+      await image.decode();
+      const { naturalWidth: width, naturalHeight: height } = image;
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(image, 0, 0);
+      // Sample across the whole navigation row, including the gaps. A blue
+      // fringe on a neighboring tab would widen the span of tinted pixels.
+      const scale = width / 420;
+      const pixels = ctx.getImageData(0, Math.round(112 * scale), width, 1).data;
+      const tint = [];
+      for (let x = 0; x < width; ++x) {
+        if (pixels[4 * x + 2] - pixels[4 * x] > 45) tint.push(x / scale);
+      }
+      return { src, width, height, start: tint[0], end: tint.at(-1) };
+    }));
+  });
+  const selectedTabs = [0, 1, 0, 1, 3, 2]; // README, then tour order
+  expect(screenshots).toHaveLength(selectedTabs.length);
+  for (const [i, shot] of screenshots.entries()) {
+    expect(shot.width, shot.src).toBeGreaterThanOrEqual(840);
+    expect(shot.height, shot.src).toBe(shot.width * 730 / 420);
+    // PanelTabStyle has a 23 pt inset, five equal segments and 2 pt gaps.
+    const left = 23 + selectedTabs[i] * 75.2;
+    expect(Math.abs(shot.start - left), shot.src).toBeLessThan(1.5);
+    expect(Math.abs(shot.end - (left + 73.2)), shot.src).toBeLessThan(1.5);
+  }
+});
+
 test('theme persists on reload and still switches when storage is denied', async ({ page }) => {
   await page.goto('./');
   await page.getByRole('button', { name: 'Switch to light mode' }).click();

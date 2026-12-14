@@ -31,6 +31,7 @@ paths = [
     'Sources/TrackpadPrimeCore/GestureRecognizer.swift',
     'Sources/TrackpadPrime/SystemControls.swift',
     'Sources/TrackpadPrime/TrackpadMonitor.swift',
+    'Sources/TrackpadPrime/Diagnostics.swift',
     'Tests/Bridge/SwiftRuntimeTests.swift',
 ]
 source = '\n\n'.join((root / path).read_text().replace('import TrackpadPrimeCore\n', '') for path in paths)

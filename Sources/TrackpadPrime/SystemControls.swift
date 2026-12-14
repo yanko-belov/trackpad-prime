@@ -9,7 +9,7 @@ enum SystemCapabilityState: String, Codable {
     case available, unavailable, permissionRequired, unverified
 }
 
-struct SystemCapabilityStatus: Identifiable, Codable {
+struct SystemCapabilityStatus: Identifiable, Codable, Equatable {
     let id: String
     let title: String
     let state: SystemCapabilityState
@@ -21,7 +21,8 @@ struct SystemCapabilityStatus: Identifiable, Codable {
 final class SystemControls: ObservableObject {
     @Published private(set) var volume: Double?
     @Published private(set) var brightness: Double?
-    @Published private(set) var keyboardBrightness: Double?
+    // macOS has no supported public keyboard-backlight level API.
+    let keyboardBrightness: Double? = nil
     @Published private(set) var isMuted = false
     @Published private(set) var accessibilityGranted = false
     @Published private(set) var lastError: String?
@@ -39,26 +40,24 @@ final class SystemControls: ObservableObject {
     }
 
     func refresh() {
-        accessibilityGranted = AXIsProcessTrusted()
-        var muteReadable = false
-        if let device = AudioOutput.defaultDevice {
-            volume = AudioOutput.volume(device)
-            let mute = AudioOutput.muteState(device)
-            isMuted = mute ?? false
-            muteReadable = mute != nil
-            canSetVolume = volume != nil && AudioOutput.canSetVolume(device)
-        } else {
-            volume = nil
-            isMuted = false
-            canSetVolume = false
-        }
-        brightness = displays.read()
-        canSetBrightness = brightness != nil && displays.canSet
-        // Apple provides no supported public keyboard-backlight level API. A
-        // missing value is intentional; never substitute an invented percentage.
-        keyboardBrightness = nil
+        // Poll permission even while the panel is closed so a grant takes
+        // effect without relaunching. Publish only actual state transitions.
+        let authorized = AXIsProcessTrusted()
+        if authorized != accessibilityGranted { accessibilityGranted = authorized }
+        let device = AudioOutput.defaultDevice
+        let level = device.flatMap(AudioOutput.volume)
+        let mute = device.flatMap(AudioOutput.muteState)
+        let muteReadable = mute != nil
+        let volumeWritable = level != nil && device.map(AudioOutput.canSetVolume) == true
+        let displayLevel = displays.read()
+        let brightnessWritable = displayLevel != nil && displays.canSet
+        if volume != level { volume = level }
+        if isMuted != (mute ?? false) { isMuted = mute ?? false }
+        if canSetVolume != volumeWritable { canSetVolume = volumeWritable }
+        if brightness != displayLevel { brightness = displayLevel }
+        if canSetBrightness != brightnessWritable { canSetBrightness = brightnessWritable }
         let eventState: SystemCapabilityState = accessibilityGranted && CGPreflightPostEventAccess() ? .available : .permissionRequired
-        capabilities = [
+        let statuses: [SystemCapabilityStatus] = [
             .init(id: "eventPosting", title: "System shortcuts", state: eventState,
                   detail: eventState == .available ? "macOS allows synthetic control events; delivery has no confirmation API." : "Allow Accessibility before using gestures or media shortcuts."),
             .init(id: "volumeReading", title: "Volume reading", state: volume != nil ? .available : .unavailable,
@@ -81,6 +80,7 @@ final class SystemControls: ObservableObject {
             .init(id: "launchpad", title: "Applications shortcut", state: launchpadURL != nil ? .available : .unavailable,
                   detail: launchpadURL != nil ? "The system Launchpad application is installed." : "This macOS version does not provide the Launchpad application.")
         ]
+        if capabilities != statuses { capabilities = statuses }
     }
 
     func requestAccessibility() {

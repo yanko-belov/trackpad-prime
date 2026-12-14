@@ -15,10 +15,11 @@ struct TrackpadPrimeMain {
             if arguments.contains("--json") { print(report.jsonString) }
             else {
                 print("Trackpad Prime — read-only diagnostics (monitoring is not started)")
-                print("Accessibility: \(report.accessibilityGranted ? "allowed" : "not allowed")")
+                print("Accessibility for this diagnostic process: \(report.accessibilityGranted ? "allowed" : "not allowed")")
+                print("Check Status in the running app for its own permission and input capture.")
                 print("Trackpad backend: \(report.trackpadProbe ?? "Unknown")")
                 for capability in report.capabilities { print("\(capability.title): \(capability.state.rawValue) — \(capability.detail)") }
-                print("Network / analytics / persistent gesture logs: none")
+                print("Network: \(report.network). No analytics or persistent gesture logs.")
             }
             return
         }
@@ -55,6 +56,7 @@ struct TrackpadPrimeMain {
         if let nativeAppearance = NSAppearance(named: appearanceNameForPreview), appearance != .system {
             NSApp.appearance = nativeAppearance
         }
+        let frame = NSRect(x: 0, y: 0, width: 420, height: 730)
         let root = ControlPanel(model: model, openWindow: nil)
             .environment(\.previewAccessibilityOptions, PreviewAccessibilityOptions(
                 // AppKit's offscreen bitmap capture omits GPU-composited glass
@@ -63,9 +65,24 @@ struct TrackpadPrimeMain {
                 reduceTransparency: true,
                 increasedContrast: arguments.contains("--increase-contrast")))
         let view = NSHostingView(rootView: root)
-        view.frame = NSRect(x: 0, y: 0, width: 420, height: 730)
+        view.frame = frame
+        view.wantsLayer = true
         view.layoutSubtreeIfNeeded()
         guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { fail("Could not allocate preview") }
+        // First populate lazily created scroll content. SwiftUI can rasterize
+        // text at 1x in a detached view, even on a Retina screen.
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        let scale = CGFloat(bitmap.pixelsWide) / view.bounds.width
+        func prepare(_ layer: CALayer) {
+            // Text is drawn from the layer origin. Keep image-backed layers
+            // intact so icons and disclosure arrows retain their own pixels.
+            if layer.contentsGravity == .topLeft, layer.contentsScale < scale {
+                layer.contentsScale = scale
+                layer.setNeedsDisplay()
+            }
+            layer.sublayers?.forEach(prepare)
+        }
+        if let layer = view.layer { prepare(layer) }
         view.cacheDisplay(in: view.bounds, to: bitmap)
         guard let data = bitmap.representation(using: .png, properties: [:]) else { fail("Could not encode preview") }
         do { try data.write(to: URL(fileURLWithPath: output)) }

@@ -179,6 +179,17 @@ private func runRuntimeTests() {
         expect(!controls.canSetVolume || controls.volume != nil, "volume slider requires a real level")
         expect(!controls.canSetBrightness || controls.brightness != nil, "brightness slider requires a real level")
         expect(controls.keyboardBrightness == nil, "keyboard level is not invented")
+        let snapshot = TrackpadMonitor().diagnostics
+        let command = DiagnosticReport(controls: controls, trackpad: snapshot, probe: "test", testing: false)
+        expect(command.accessibilityScope == "diagnosticProcess", "a CLI permission result is process-specific")
+        expect(!command.jsonString.contains("inputCaptureActive"), "the CLI makes no claim about the live app's tap")
+        for captured in [false, true] {
+            let app = DiagnosticReport(controls: controls, trackpad: snapshot, probe: nil, testing: false,
+                                       inputCaptureActive: captured)
+            let payload = try! JSONSerialization.jsonObject(with: Data(app.jsonString.utf8)) as! [String: Any]
+            expect(payload["accessibilityScope"] as? String == "runningApp", "the app identifies its own permission")
+            expect(payload["inputCaptureActive"] as? Bool == captured, "click capture is distinct from Accessibility")
+        }
         controls.setVolume(.nan)
         expect(controls.lastError != nil, "invalid volume surfaces an error before writing")
         controls.dismissError()

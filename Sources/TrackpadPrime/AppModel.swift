@@ -56,8 +56,8 @@ final class AppModel: ObservableObject {
     private var lastHealthCheck = 0.0
     private var lastControlsRefresh = 0.0
     private var lastContactUpdate = 0.0
-    private var lastStartAttempt = -Double.infinity
-    private var tapReinstallFailed = false
+    private var monitoringPolicy = MonitoringPolicy()
+    @Published private(set) var captureUnavailable = false
     private var wakeRestartPending = false
     private static let disconnectedNotice = "Trackpad disconnected. Trackpad Prime reconnects when it’s available."
 
@@ -122,7 +122,10 @@ final class AppModel: ObservableObject {
     }
 
     var accessibilityGranted: Bool { isPreview && previewScenario != .current ? previewScenario != .setup : controls.accessibilityGranted }
-    var isReady: Bool { isPreview ? [.ready, .testing].contains(previewScenario) : monitoring }
+    var isReady: Bool {
+        if isPreview { return [.ready, .testing].contains(previewScenario) }
+        return monitoring && (testing || (controls.accessibilityGranted && !captureUnavailable))
+    }
     var volume: Double? { isPreview && previewScenario != .current ? 0.42 : controls.volume }
     var brightness: Double? { isPreview && previewScenario != .current ? 0.68 : controls.brightness }
     var isMuted: Bool { isPreview && previewScenario != .current ? false : controls.isMuted }
@@ -132,9 +135,15 @@ final class AppModel: ObservableObject {
         if isPreview && previewScenario == .current { return "Preview · monitoring off" }
         if testing { return "Testing · no system changes" }
         if !configuration.enabled { return "Gestures paused" }
-        if !accessibilityGranted { return "Accessibility needed" }
         if systemAsleep || !sessionActive { return "Waiting for your session" }
-        return isReady ? "Trackpad ready" : "Trackpad unavailable"
+        if !accessibilityGranted { return "Accessibility needed" }
+        if captureUnavailable { return "Reconnecting input…" }
+        guard isReady else { return "Trackpad unavailable" }
+        switch configuration.requiredModifier {
+        case .none: return "Trackpad ready"
+        case .fn: return "Trackpad ready · Hold Fn"
+        case .option: return "Trackpad ready · Hold Option"
+        }
     }
     var statusColor: Color {
         if testing { return .blue }
@@ -146,6 +155,7 @@ final class AppModel: ObservableObject {
     }
     var connectedTrackpads: Int { isPreview && [.ready, .testing].contains(previewScenario) ? 1 : deviceCount }
     var diagnostics: TrackpadDiagnostics { monitor.diagnostics }
+    var clickCaptureActive: Bool { mouseInput.isActive }
     var capabilities: [SystemCapabilityStatus] { controls.capabilities }
     var errorMessage: String? { notice ?? controls.lastError }
 
@@ -193,6 +203,11 @@ final class AppModel: ObservableObject {
     func requestAccessibility() {
         guard !isPreview else { return }
         controls.requestAccessibility(); controls.openAccessibilitySettings()
+        updateMonitoring()
+    }
+    func showAppInFinder() {
+        guard !isPreview else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
     }
     func setVolume(_ value: Double) { guard !isPreview && !testing else { return }; controls.setVolume(value) }
     func setBrightness(_ value: Double) { guard !isPreview && !testing else { return }; controls.setBrightness(value) }
@@ -215,7 +230,8 @@ final class AppModel: ObservableObject {
     func openLoginSettings() { guard !isPreview else { return }; SMAppService.openSystemSettingsLoginItems() }
     func copyDiagnostics() {
         guard !isPreview else { return }
-        let report = DiagnosticReport(controls: controls, trackpad: monitor.diagnostics, probe: nil, testing: testing)
+        let report = DiagnosticReport(controls: controls, trackpad: monitor.diagnostics, probe: nil, testing: testing,
+                                      inputCaptureActive: mouseInput.isActive)
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(report.jsonString, forType: .string)
         diagnosticsCopied = true
@@ -245,17 +261,9 @@ final class AppModel: ObservableObject {
         }
         if now - lastControlsRefresh >= 1 {
             lastControlsRefresh = now
-            controls.refresh(); updateMonitoring()
-            if monitoring && controls.accessibilityGranted {
-                mouseInput.releaseStaleButtons()
-                // macOS can also drop the click tap without telling it. Reinstall it,
-                // and report a failure once rather than every second.
-                if !mouseInput.isActive {
-                    let restored = mouseInput.start()
-                    if !restored && !tapReinstallFailed { notice = mouseInput.lastError }
-                    tapReinstallFailed = !restored
-                }
-            }
+            controls.refresh()
+            mouseInput.releaseStaleButtons()
+            updateMonitoring()
             if configuration.checkForUpdates {
                 updater.tick(installAutomatically: configuration.installUpdatesAutomatically, idle: isIdle)
             }
@@ -277,24 +285,39 @@ final class AppModel: ObservableObject {
     }
     private func updateMonitoring() {
         guard !isPreview else { return }
-        guard (configuration.enabled || testing), (controls.accessibilityGranted || testing), !systemAsleep, sessionActive else {
-            if monitoring || deviceStatus != "Paused" { stopMonitoring() }
-            return
+        let authorized = controls.accessibilityGranted
+        let action = monitoringPolicy.action(now: ProcessInfo.processInfo.systemUptime,
+            enabled: configuration.enabled, testing: testing, sessionActive: !systemAsleep && sessionActive,
+            accessibility: authorized, monitoring: monitoring, capturing: mouseInput.isActive)
+        // A consumed mouse-down must keep its matching mouse-up. Once the
+        // pair is complete, a paused session no longer needs a click tap.
+        if (!authorized || action == .suspend) && !mouseInput.hasCapturedButtons && mouseInput.isActive {
+            mouseInput.stop()
         }
-        guard !monitoring else { return }
-        // A failed start retries every 5 seconds, so a trackpad or tap that
-        // macOS stopped comes back without Reconnect.
-        let now = ProcessInfo.processInfo.systemUptime
-        guard deviceStatus == "Waiting for setup" || deviceStatus == "Paused" || now - lastStartAttempt >= 5 else { return }
-        lastStartAttempt = now
-        if controls.accessibilityGranted && !mouseInput.start() && !testing {
-            if deviceStatus != "Input capture unavailable" { notice = mouseInput.lastError }
+        switch action {
+        case .suspend:
+            if monitoring || deviceStatus != "Paused" || captureUnavailable { stopMonitoring() }
+            return
+        case .wait:
+            if captureUnavailable && mouseInput.isActive { captureUnavailable = false }
+            return
+        case .restoreCapture:
+            if !testing && !captureUnavailable { cancelGestures() }
+            let unavailable = !mouseInput.start()
+            if captureUnavailable != unavailable { captureUnavailable = unavailable }
+            return
+        case .start:
+            break
+        }
+        captureUnavailable = authorized && !mouseInput.start()
+        if captureUnavailable && !testing {
             deviceStatus = "Input capture unavailable"
             return
         }
         _ = coordinator.reset()
         cornerClicks.reset()
         monitoring = monitor.start(); deviceStatus = monitor.status; deviceCount = monitor.deviceCount
+        if !monitoring && !mouseInput.hasCapturedButtons { mouseInput.stop() }
         if monitoring && notice == Self.disconnectedNotice { notice = nil }
     }
     /// Trackpads can return as new devices after sleep, so the old session
@@ -316,15 +339,20 @@ final class AppModel: ObservableObject {
         attempt(after: 2)
     }
     private func stopMonitoring() {
+        monitoringPolicy.reset()
         cancelGestures(); monitor.stop(); _ = coordinator.reset()
         cornerClicks.reset()
+        if !mouseInput.hasCapturedButtons { mouseInput.stop() }
+        captureUnavailable = false
         monitoring = false; deviceCount = 0; deviceStatus = "Paused"
     }
     private func cancelGestures() {
         inputGeneration &+= 1
         _ = coordinator.cancelUntilLift()
         cornerClicks.cancelUntilLift()
-        activeEdge = nil; testContact = nil; pointer.end(); pointerExpected = false
+        if activeEdge != nil { activeEdge = nil }
+        if testContact != nil { testContact = nil }
+        pointer.end(); pointerExpected = false
     }
     private var currentModifiers: Modifiers {
         let flags = NSEvent.modifierFlags
@@ -382,7 +410,7 @@ final class AppModel: ObservableObject {
         if !testing {
             guard mouseInput.isActive, !mouseInput.hasForwardedButtons else {
                 cancelGestures()
-                if !mouseInput.isActive { notice = mouseInput.lastError ?? "Input capture is unavailable. Choose Reconnect." }
+                if !mouseInput.isActive && !captureUnavailable { captureUnavailable = true }
                 return
             }
             if coordinator.pointerHoldRequested && configuration.holdPointer {
@@ -404,7 +432,7 @@ final class AppModel: ObservableObject {
                 pointer.end(); pointerExpected = false
             }
         }
-        activeEdge = coordinator.activeEdge
+        if activeEdge != coordinator.activeEdge { activeEdge = coordinator.activeEdge }
         for event in events {
             switch event {
             case .began: break

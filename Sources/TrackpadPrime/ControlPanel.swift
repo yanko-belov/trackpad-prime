@@ -90,33 +90,29 @@ struct ControlPanel: View {
         }
     }
 
-    @ViewBuilder private var navigation: some View {
-        #if compiler(>=6.2)
-        if #available(macOS 26.0, *), !reduceTransparency {
-            GlassEffectContainer(spacing: 4) {
-                HStack(spacing: 4) {
-                    ForEach(PanelTab.allCases, id: \.self) { tab in
-                        Button { model.selectedTab = tab } label: {
-                            Text(tab.rawValue).font(.system(size: 12, weight: .medium)).lineLimit(1)
-                                .frame(maxWidth: .infinity).padding(.vertical, 3)
-                        }
-                        .nativeGlassButton(prominent: model.selectedTab == tab)
-                        .controlSize(.small)
-                        .keyboardShortcut(tab.shortcut, modifiers: .command)
-                        .accessibilityAddTraits(model.selectedTab == tab ? .isSelected : [])
-                        .accessibilityIdentifier("tab-\(tab.rawValue.lowercased())")
-                    }
+    private var navigation: some View {
+        // A shared GlassEffectContainer blends the selected tint into its
+        // neighbors. Each button paints only within its own rounded segment.
+        HStack(spacing: 2) {
+            ForEach(PanelTab.allCases, id: \.self) { tab in
+                let selected = model.selectedTab == tab
+                Button { model.selectedTab = tab } label: {
+                    Text(tab.rawValue)
+                        .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, minHeight: 26)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(PanelTabStyle(selected: selected))
+                .keyboardShortcut(tab.shortcut, modifiers: .command)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .accessibilityIdentifier("tab-\(tab.rawValue.lowercased())")
             }
-        } else { standardNavigation }
-        #else
-        standardNavigation
-        #endif
-    }
-    private var standardNavigation: some View {
-        Picker("Panel", selection: $model.selectedTab) {
-            ForEach(PanelTab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-        }.pickerStyle(.segmented).labelsHidden().controlSize(.small)
+        }
+        .padding(3)
+        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Panel")
     }
     @ViewBuilder private var panelBackground: some View {
         if reduceTransparency { Color(nsColor: .windowBackgroundColor) }
@@ -135,8 +131,10 @@ struct ControlPanel: View {
                 HStack(alignment: .top, spacing: 10) {
                     Image(systemName: "rectangle.slash").foregroundStyle(.orange)
                     VStack(alignment: .leading, spacing: 5) {
-                        Text("Connect a trackpad to use gestures").font(.system(size: 12, weight: .semibold))
-                        Text("The controls below still work when supported.").font(.system(size: 11)).foregroundStyle(.secondary)
+                        Text(model.captureUnavailable ? "Restoring input capture" : "Connect a trackpad to use gestures")
+                            .font(.system(size: 12, weight: .semibold))
+                        Text(model.captureUnavailable ? "macOS paused click capture. Trackpad Prime retries automatically." : "The controls below still work when supported.")
+                            .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         Button("Reconnect") { model.reconnect() }.buttonStyle(.link)
                     }
                     Spacer(minLength: 0)
@@ -188,10 +186,14 @@ struct ControlPanel: View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: "hand.raised").foregroundStyle(.orange)
             VStack(alignment: .leading, spacing: 7) {
-                Text("Enable your trackpad shortcuts").font(.system(size: 12, weight: .semibold))
-                Text("Allow Accessibility for controls and input capture.").font(.system(size: 11)).foregroundStyle(.secondary)
+                Text("Allow Accessibility for this copy").font(.system(size: 13, weight: .semibold))
+                Text("Turn on Trackpad Prime in Accessibility to use gestures. If it’s already on, remove the old entry with the minus button, then drag this app from Finder into the list and turn it on again.")
+                    .font(.system(size: 12)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                Button("Allow Accessibility") { model.requestAccessibility() }.nativeGlassButton(prominent: true).controlSize(.small)
+                HStack(spacing: 12) {
+                    Button("Allow Accessibility") { model.requestAccessibility() }.nativeGlassButton(prominent: true)
+                    Button("Show in Finder") { model.showAppInFinder() }.buttonStyle(.link)
+                }.controlSize(.small)
             }
             Spacer(minLength: 0)
         }.card(padding: 13)
@@ -380,9 +382,12 @@ struct ControlPanel: View {
                 }
                 statusRow("Trackpads connected", value: "\(model.connectedTrackpads)")
                 statusRow("Accessibility", value: model.accessibilityGranted ? "Allowed" : "Not granted")
+                if !model.isPreview {
+                    statusRow("Click capture", value: model.clickCaptureActive ? "Active" : "Off")
+                }
                 if !model.isPreview { Text(model.deviceStatus).font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
-                if !model.accessibilityGranted { Button("Allow Accessibility") { model.requestAccessibility() }.buttonStyle(.link) }
             }.card()
+            if !model.accessibilityGranted { permissionCard }
             VStack(alignment: .leading, spacing: 12) {
                 Toggle("Test gestures", isOn: Binding(get: { model.testing }, set: model.setTesting))
                     .font(.system(size: 13, weight: .semibold)).toggleStyle(.switch).controlSize(.small).accessibilityIdentifier("test-gestures")
@@ -518,6 +523,18 @@ private struct TrackpadDiagram: View {
     }
     private func strip(_ edge: TrackpadPrimeCore.Edge) -> some View {
         Capsule().fill(activeEdge == edge ? Color.accentColor : Color.primary.opacity(configuration.isEnabled(edge) ? 0.24 : 0.06))
+    }
+}
+
+private struct PanelTabStyle: ButtonStyle {
+    let selected: Bool
+
+    func makeBody(configuration: ButtonStyleConfiguration) -> some View {
+        configuration.label
+            .foregroundStyle(selected ? Color(nsColor: .alternateSelectedControlTextColor) : .primary)
+            .background(selected ? Color(nsColor: .selectedContentBackgroundColor) : .clear)
+            .overlay(configuration.isPressed ? Color.primary.opacity(0.1) : .clear)
+            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
     }
 }
 

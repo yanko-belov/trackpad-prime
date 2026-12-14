@@ -105,6 +105,8 @@ for key in ('appVersion', 'macOSVersion', 'trackpadProbe'):
     require(isinstance(report.get(key), str) and bool(report[key].strip()), key + ' must be a nonempty string')
 require(report['appVersion'] == bundle.get('CFBundleShortVersionString'), 'appVersion must match the bundle')
 require(type(report.get('accessibilityGranted')) is bool, 'accessibilityGranted must be Boolean')
+require(report.get('accessibilityScope') == 'diagnosticProcess', 'CLI cannot represent the running app’s permission')
+require('inputCaptureActive' not in report, 'CLI cannot report the running app’s click capture')
 require(report.get('testing') is False, 'diagnostic must not run a testing session')
 require(isinstance(report.get('trackpad'), dict), 'trackpad must be an object')
 require(isinstance(report.get('capabilities'), list), 'capabilities must be an array')
